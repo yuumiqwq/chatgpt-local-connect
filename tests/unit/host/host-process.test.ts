@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -48,7 +48,7 @@ test("native success preserves argv/cwd, stdout/stderr and reloadable result wit
   const view = await f.service.waitTask(receipt.task_id, 10);
   assert.equal(view?.kind, "process"); assert.equal(view?.state, "completed");
   assert.equal(view?.process?.exit_code, 0);
-  assert.deepEqual(JSON.parse(view!.process!.stdout), [f.cwd, argument]);
+  assert.deepEqual(JSON.parse(view!.process!.stdout), [realpathSync.native(f.cwd), argument]);
   assert.equal(view?.process?.stderr.trim(), "diagnostic");
   assert.equal(view?.executor, undefined); assert.equal(view?.threadId, undefined); assert.equal(view?.access, undefined);
   assert.equal(f.agents(), 0); assert.equal(f.service.list().total, 0);
@@ -377,7 +377,7 @@ test("MCP start/result/wait/control share task_id and enforce schemas and host p
   const task_id = started.body.task_id; assert.equal(started.body.kind, "process");
   const waiting = await call("wait_task", { task_id, timeout_seconds: 1 });
   assert.equal(waiting.body.ready, false); assert.equal(waiting.body.kind, "process");
-  assert.equal((await call("task_result", { task_id })).body.process.cwd, f.cwd);
+  assert.equal((await call("task_result", { task_id })).body.process.cwd, realpathSync.native(f.cwd));
   assert.equal((await call("control_task", { task_id, action: "steer", instruction: "x" })).body.error.code, "UNSUPPORTED_ACTION");
   await call("control_task", { task_id, action: "interrupt" });
   const finished = await call("wait_task", { task_id, timeout_seconds: 10 });

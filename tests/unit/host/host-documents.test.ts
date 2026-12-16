@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile, readdir } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile, readdir, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -34,7 +34,7 @@ test("Workbench document extraction is read-only, paginated and path constrained
   const text = "第一章：云计算技术的使用。\n第二章：实践操作。";
   await writeFile(filename, text, "utf8");
   const first = await readHostDocument(policy, filename, 0, 10);
-  assert.equal(first.path, filename);
+  assert.equal(first.path, await realpath(filename));
   assert.equal(first.content, text.slice(0, 10));
   assert.equal(first.next_offset, 10);
   assert.equal(first.total_chars, text.length);
