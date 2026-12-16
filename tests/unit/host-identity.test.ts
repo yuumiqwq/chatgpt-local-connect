@@ -57,13 +57,25 @@ test("malformed, incomplete and unreadable identity configurations fail instead 
   await assert.rejects(loadHostIdentity(f.identityPath));
 });
 
+test("desktop guidance stays visible in short MCP previews on every host and API profile", () => {
+  for (const profile of ["v1", "v2"] as const) {
+    for (const identity of [{ hostname: hostname() }, configuredIdentity]) {
+      const preview = buildServerInstructions(identity, PHONE_INSTRUCTIONS, profile).slice(0, 400);
+      assert.match(preview, /this host's Desktop directory or its subdirectories/);
+      assert.match(preview, /AGENTS\.md at the Desktop root with read_host_file if accessible/);
+      assert.match(preview, /target directory's instructions/);
+      assert.match(preview, /missing, continue without creating it/);
+    }
+  }
+});
+
 test("server instructions preserve existing guidance and append only the validated deployment text", async t => {
   const f = await fixture(t);
   const absent = await loadHostIdentity(f.identityPath);
   assert.equal(buildServerInstructions(absent), SERVER_INSTRUCTIONS);
   assert.equal(buildServerInstructions(absent, PHONE_INSTRUCTIONS), `${SERVER_INSTRUCTIONS}\n\n${PHONE_INSTRUCTIONS}`);
   assert.ok(SERVER_INSTRUCTIONS.includes(LONG_TASK_INSTRUCTIONS));
-  assert.match(SERVER_INSTRUCTIONS, /^Vocabulary: workspace_id/);
+  assert.match(SERVER_INSTRUCTIONS, /Vocabulary: workspace_id/);
   assert.match(SERVER_INSTRUCTIONS, /OpenCLI/);
   assert.match(SERVER_INSTRUCTIONS, /MinerU/);
   assert.doesNotMatch(SERVER_INSTRUCTIONS, /ROG|Masked|Legion|LAPTOP-1189PH9Q|FLAWLESS|LAPTOP-NHHRR3GO/);
