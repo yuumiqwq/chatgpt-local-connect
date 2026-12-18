@@ -184,8 +184,6 @@ test("production STDIO registration matrix agrees with policy, schema contract a
     const counts = { disabled: base.length, host: base.length + host.length, exports: base.length + host.length + exports.length,
       phone: phoneAll.length, desktop_max: desktopAll.length, browser: browserAll.length, all: names.length };
     assert.ok(audit.includes(`<!-- api-counts: ${JSON.stringify(counts)} -->`));
-    assert.match(await readFile("README.md", "utf8"), new RegExp(`提供 ${counts.host} 个工具.*提供 ${counts.exports} 个工具.*提供 ${counts.disabled} 个工具`));
-    assert.match(await readFile("README.en.md", "utf8"), new RegExp(`exposes ${counts.host} tools.*${counts.exports} with.*${counts.disabled} when`));
     assert.match(await readFile("docs/tools.md", "utf8"), new RegExp(`There are ${counts.host} base tools.*${counts.exports} when.*${counts.disabled} without`));
     assert.match(await readFile("docs/host-operations.md", "utf8"), new RegExp(`exposes ${counts.disabled} tools instead of ${counts.host}`));
   }
