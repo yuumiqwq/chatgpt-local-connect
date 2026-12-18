@@ -41,7 +41,7 @@ const descriptions: Record<BrowserTool, string> = {
 };
 export function browserCapabilities(policy: HostPolicy) {
   const enabled = browserEnabled(policy.config.enabled, policy.config.browser);
-  return { enabled, tool_names: enabled ? Object.keys(browserSchemas) : [], backend: "opencli", backend_version: policy.config.browser.opencli_version,
+  return { enabled, tool_names: enabled ? Object.keys(browserSchemas) : [], backend: "opencli", backend_version: null,
     channel: "msedge", headless: false, background_only: true, profile_persistent: true,
     reuses_existing_login: true, existing_tabs_accessible: false, user_profile_attachment: true,
     snapshot_target_scope: false, custom_snapshot_depth: false, hidden_text_wait: false,

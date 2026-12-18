@@ -85,10 +85,15 @@ export async function createOpenCliBackend(config: BrowserPolicy, signal: AbortS
   const health = async (callSignal: AbortSignal) => {
     const output = await run(["--profile", config.opencli_context!, "daemon", "status"], callSignal);
     const pid = /^Daemon: running \(PID (\d+)\)$/mu.exec(output)?.[1];
+    if (!pid) {
+      const message = /^Daemon: stale \(PID \d+\)$/mu.test(output)
+        ? "OpenCLI reports a stale daemon. Restart the OpenCLI daemon before creating a new browser session."
+        : "The OpenCLI daemon must already be running and report its process ID.";
+      throw new BrowserCliError("BROWSER_BRIDGE_UNAVAILABLE", message);
+    }
     const profiles = /^Profiles: (.+)$/mu.exec(output)?.[1]?.split(/,\s*/u) ?? [];
-    if (!pid || !profiles.includes(`${config.opencli_context} v1.0.27`) ||
-      !output.includes(`Version: v${config.opencli_version}`)) {
-      throw new BrowserCliError("BROWSER_BRIDGE_UNAVAILABLE", "The configured OpenCLI daemon/profile must already be connected, with the configured CLI version and tested extension 1.0.27. No daemon restart or browser launch was attempted.");
+    if (!profiles.some(profile => profile.split(/\s+/u, 1)[0] === config.opencli_context)) {
+      throw new BrowserCliError("BROWSER_BRIDGE_UNAVAILABLE", "The configured Edge profile is not connected to the OpenCLI daemon.");
     }
     if (daemonPid && pid !== daemonPid) throw new BrowserCliError("BROWSER_LEASE_LOST", "OpenCLI daemon changed; existing tab ownership cannot be recovered. Close this connection and explicitly create a new session.");
     daemonPid = pid;
@@ -139,8 +144,6 @@ export async function createOpenCliBackend(config: BrowserPolicy, signal: AbortS
     return response(lines.join("\n") || "No open tabs.");
   };
   try {
-    const version = await run(["--version"], signal);
-    if (version.replace(/^v/u, "") !== config.opencli_version) throw new BrowserCliError("BROWSER_CLI_VERSION", "Installed OpenCLI does not match the administrator-configured version.");
     await health(signal); await newTab(signal);
     return { close, call: async (name, args, callSignal) => {
       if (stopped) throw new BrowserCliError("BROWSER_CLOSED", "This owned browser session is closed.");

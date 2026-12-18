@@ -28,12 +28,12 @@ async function fixture(t: TestContext) {
 function mockCli(inventory: (items: unknown[]) => unknown = items => items) {
   const calls: string[][] = [], pages = new Map<string, string>();
   let serial = 0;
-  const settings = { pid: "1234", failAction: false, badReceipt: false, failClose: false, lostPage: false, extension: "1.0.27", version: "1.8.8-yuumi.1" };
+  const settings = { pid: "1234", failAction: false, badReceipt: false, failClose: false, lostPage: false,
+    daemonState: "running", profile: "edge-context v1.0.27", version: "1.8.8-yuumi.1" };
   const execute: BrowserCommand = async args => {
     calls.push([...args]);
-    if (args[0] === "--version") return settings.version;
     assert.deepEqual(args.slice(0, 2), ["--profile", "edge-context"]);
-    if (args[2] === "daemon") return `Daemon: running (PID ${settings.pid})\nVersion: v${settings.version}\nExtension: connected (v${settings.extension})\nProfiles: edge-context v${settings.extension}`;
+    if (args[2] === "daemon") return `Daemon: ${settings.daemonState} (PID ${settings.pid})\nVersion: v${settings.version}\nProfiles: ${settings.profile}`;
     assert.equal(args[2], "browser");
     const session = args[3]!; assert.match(session, /^wb-\d+-[a-f0-9-]+-\d+$/u);
     assert.deepEqual(args.slice(4, 6), ["--window", "background"]);
@@ -196,10 +196,29 @@ test("lost ownership or daemon replacement prevents dispatch and no foreground f
   cli.settings.pid = "1234"; await backend.close();
 });
 
+test("OpenCLI can create, inspect and release an owned tab after compatible version changes", async t => {
+  const { policy } = await fixture(t);
+  const cli = mockCli();
+  cli.settings.profile = "other-context v1.0.27, edge-context v7.6.5";
+  cli.settings.version = "8.9.0";
+  const config = BrowserPolicySchema.parse({ ...policy.config.browser, opencli_version: "1.8.8-yuumi.1" });
+  const backend = await createOpenCliBackend(config, signal(), cli.execute);
+  cli.settings.profile = "edge-context";
+  assert.match(JSON.stringify(await backend.call("browser_snapshot", {}, signal())), /Owned page/);
+  await backend.close();
+  assert.equal(cli.pages.size, 0);
+});
+
 test("backend prerequisite failures never create a browser tab", async t => {
-  for (const bad of ["version", "extension"] as const) {
-    const { policy } = await fixture(t); const cli = mockCli(); cli.settings[bad] = "0.1.0";
-    await assert.rejects(createOpenCliBackend(policy.config.browser, signal(), cli.execute));
+  for (const [settings, message] of [
+    [{ daemonState: "stale" }, /stale daemon/u],
+    [{ daemonState: "not running" }, /already be running/u],
+    [{ profile: "edge-context-other v1.0.27" }, /profile is not connected/u]
+  ] as const) {
+    const { policy } = await fixture(t); const cli = mockCli();
+    Object.assign(cli.settings, settings);
+    await assert.rejects(createOpenCliBackend(policy.config.browser, signal(), cli.execute), error =>
+      error instanceof BrowserCliError && error.code === "BROWSER_BRIDGE_UNAVAILABLE" && message.test(error.message));
     assert.ok(!cli.calls.some(args => args[2] === "browser"));
   }
 });
