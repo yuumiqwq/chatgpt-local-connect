@@ -23,6 +23,9 @@ const MAX_EVIDENCE_BYTES = 65_536;
 // Bound wire messages separately from the smaller caller-facing evidence budget.
 // Large agent messages may contain a complete patch; never truncate that patch.
 const MAX_JSONL_LINE_BYTES = 1_048_576;
+// A completed command may contain Codex's full 1 MiB aggregatedOutput plus
+// JSON framing and escaping. Keep a separate, bounded allowance for that field.
+const MAX_COMMAND_JSONL_LINE_BYTES = 8 * MAX_JSONL_LINE_BYTES;
 const DEFAULT_RPC_CALL_TIMEOUT_MS = 30_000;
 const ACTIVE_WRITER_MESSAGE = /^thread [0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12} already has an active writer$/iu;
 // Machine- and human-readable marker appended to any bounded evidence string
@@ -297,7 +300,8 @@ export class CodexExecutor implements Executor {
       while ((newline = buffer.indexOf("\n")) >= 0) {
         const rawLine = buffer.slice(0, newline);
         buffer = buffer.slice(newline + 1);
-        if (Buffer.byteLength(rawLine, "utf8") > MAX_JSONL_LINE_BYTES) {
+        const lineBytes = Buffer.byteLength(rawLine, "utf8");
+        if (lineBytes > MAX_COMMAND_JSONL_LINE_BYTES) {
           finish(failure("CODEX_PROTOCOL_ERROR"));
           return;
         }
@@ -306,6 +310,24 @@ export class CodexExecutor implements Executor {
         let message: unknown;
         try { message = JSON.parse(line); } catch { finish(failure("CODEX_PROTOCOL_ERROR")); return; }
         if (!object(message) || ("jsonrpc" in message && message.jsonrpc !== "2.0")) { finish(failure("CODEX_PROTOCOL_ERROR")); return; }
+        if (lineBytes > MAX_JSONL_LINE_BYTES) {
+          // Only the known, unused command-output field may exceed the ordinary
+          // wire budget. Discard it after parsing; all metadata and every other
+          // message retain the original limit. Never include raw output in errors.
+          const params = object(message.params) ? message.params : undefined;
+          const item = object(params?.item) ? params.item : undefined;
+          if (message.method !== "item/completed" || "id" in message ||
+              item?.type !== "commandExecution" || typeof item.id !== "string" ||
+              typeof item.aggregatedOutput !== "string") {
+            finish(failure("CODEX_PROTOCOL_ERROR"));
+            return;
+          }
+          item.aggregatedOutput = "";
+          if (Buffer.byteLength(JSON.stringify(message), "utf8") > MAX_JSONL_LINE_BYTES) {
+            finish(failure("CODEX_PROTOCOL_ERROR"));
+            return;
+          }
+        }
         if (typeof message.id === "number" && ("result" in message || "error" in message)) {
           if (!Number.isSafeInteger(message.id) || "method" in message || "params" in message ||
               ("result" in message && "error" in message)) { finish(failure("CODEX_PROTOCOL_ERROR")); return; }
@@ -403,7 +425,9 @@ export class CodexExecutor implements Executor {
           else finish(failure("CODEX_PROTOCOL_ERROR"));
         }
       }
-      if (Buffer.byteLength(buffer, "utf8") > MAX_JSONL_LINE_BYTES) {
+      const bufferedBytes = Buffer.byteLength(buffer, "utf8");
+      if (bufferedBytes > MAX_COMMAND_JSONL_LINE_BYTES ||
+          (bufferedBytes > MAX_JSONL_LINE_BYTES && !buffer.trimStart().startsWith("{"))) {
         finish(failure("CODEX_PROTOCOL_ERROR"));
       }
     });

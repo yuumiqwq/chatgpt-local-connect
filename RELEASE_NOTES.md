@@ -17,6 +17,8 @@ Add five opt-in browser tools backed by pinned official Playwright MCP, using ow
 
 ## Unreleased
 
+- Accept Codex command-completion frames containing a full 1 MiB aggregate plus JSON framing and escapes. Use a bounded 8 MiB wire allowance only for the unused aggregate; retain the ordinary message/metadata limit and discard command output from returned evidence.
+
 - Ensure the official pinned agent-desktop 1.0.2 package on Windows deployment and automatic update, with local no-op checks, data-drive staging/cache, package integrity and native SHA-256 verification. Keep check mode free of installation effects; optional failures do not block Workbench, and host desktop authorization remains independent.
 
 - Add an optional direct agent-desktop integration inside the existing Workbench MCP server: 11 grouped tools for discovery, accessibility observation, semantic actions, windows, clipboard, waits and explicitly permitted capture/physical input. Preserve CLI JSON envelopes, partial snapshots and delivery/retry evidence without automatic retries. Require hostname-bound administrator policy, a pinned native binary and private state; default to headless, bound child execution and keep desktop content out of audit logs. Existing Codex model/thread settings are unchanged.

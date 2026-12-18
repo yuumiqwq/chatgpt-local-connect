@@ -1197,6 +1197,68 @@ test("fails promptly with bounded diagnostics for an overlong unterminated Codex
   assert.equal(JSON.stringify(result).includes(secret), false);
 });
 
+test("accepts a split command completion with a full 1 MiB aggregate plus JSON framing", async () => {
+  const invocations: Invocation[] = [];
+  const executor = new CodexExecutor(TRUSTED_CWD,
+    fakeStarter({ appServerOutput: "done", autoComplete: false }, invocations), {});
+  const pending = executor.execute({ taskId: TASK_ID, instruction: "inspect" });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const invocation = invocations[0]!;
+  invocation.send({ method: "turn/started", params: { threadId: "thread-1", turn: { id: "turn-1" } } });
+  // Control characters expand during JSON serialization. They are still valid
+  // command output and must not turn a successful command into a failed turn.
+  const aggregatedOutput = "\u0001".repeat(1_048_576);
+  const frame = JSON.stringify({ method: "item/completed", params: {
+    threadId: "thread-1", turnId: "turn-1", item: {
+      id: "cmd-large", type: "commandExecution", command: "synthetic output",
+      status: "completed", aggregatedOutput, exitCode: 0
+    }
+  } }) + "\n";
+  assert.ok(Buffer.byteLength(frame) > 1_048_576);
+  invocation.writeStdout(frame.slice(0, 1_500_000));
+  invocation.writeStdout(frame.slice(1_500_000));
+  invocation.send({ method: "item/completed", params: {
+    threadId: "thread-1", turnId: "turn-1", item: { id: "message", type: "agentMessage", text: "done" }
+  } });
+  invocation.send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } });
+  const result = await pending;
+  assert.equal(result.kind, "completed");
+  if (result.kind === "completed") assert.equal(result.output, "done");
+  assert.deepEqual(result.evidence, [{ id: "cmd-large", type: "commandExecution", status: "completed", command: "synthetic output" }]);
+  assert.ok(JSON.stringify(result).length < 2_048);
+});
+
+test("rejects oversized command metadata rather than allowing any large command notification", async () => {
+  const invocations: Invocation[] = [];
+  const executor = new CodexExecutor(TRUSTED_CWD,
+    fakeStarter({ appServerOutput: "done", autoComplete: false }, invocations), {});
+  const pending = executor.execute({ taskId: TASK_ID, instruction: "inspect" });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  invocations[0]!.send({ method: "item/completed", params: {
+    threadId: "thread-1", turnId: "turn-1", item: {
+      id: "cmd-large", type: "commandExecution", status: "completed",
+      command: "x".repeat(1_048_576), aggregatedOutput: "secret"
+    }
+  } });
+  const result = await pending;
+  assert.equal(result.kind, "failed");
+  if (result.kind === "failed") assert.equal(result.error.code, "CODEX_PROTOCOL_ERROR");
+  assert.ok(JSON.stringify(result).length < 2_048);
+  assert.equal(JSON.stringify(result).includes("secret"), false);
+});
+
+test("rejects a JSON-shaped unterminated command frame above the absolute wire limit", async () => {
+  const invocations: Invocation[] = [];
+  const executor = new CodexExecutor(TRUSTED_CWD, fakeStarter({ hold: true }, invocations), {});
+  const pending = executor.execute({ taskId: TASK_ID, instruction: "inspect" });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  invocations[0]!.writeStdout('{"method":"item/completed","params":{"item":{"aggregatedOutput":"' + "x".repeat(8_388_608));
+  const result = await pending;
+  assert.equal(result.kind, "failed");
+  if (result.kind === "failed") assert.equal(result.error.code, "CODEX_PROTOCOL_ERROR");
+  assert.ok(JSON.stringify(result).length < 2_048);
+});
+
 test("accepts a complete UTF-8 agent message at the 1 MiB wire boundary", async () => {
   const overhead = Buffer.byteLength(JSON.stringify({ method: "item/completed", params: { item: { id: "message-1", type: "agentMessage", text: "" } } }));
   const textBytes = 1_048_576 - overhead;
