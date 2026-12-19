@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
+import { runInNewContext } from "node:vm";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -18,6 +19,12 @@ async function fixture(t: TestContext) {
   const base = resolve("codex-generated/opencli-tests"); await mkdir(base, { recursive: true });
   const root = await mkdtemp(join(base, "case-")), entry = join(root, "opencli.mjs"), state = join(root, "private");
   await writeFile(entry, "// test CLI entry\n");
+  await mkdir(join(root, "browser"));
+  await writeFile(join(root, "browser", "target-resolver.js"), `
+    export function resolveTargetJs(ref) {
+      return \`(window.__resolved = window.elements[\${JSON.stringify(ref)}], window.match)\`;
+    }
+  `);
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const policy = await HostPolicy.create({ version: 1, enabled: true, browser: {
     enabled: true, allowed_hosts: [hostname()], state_directory: state, opencli_entry: entry, opencli_context: "edge-context"
@@ -25,7 +32,8 @@ async function fixture(t: TestContext) {
   return { root, entry, state, policy };
 }
 
-function mockCli(inventory: (items: unknown[]) => unknown = items => items) {
+function mockCli(inventory: (items: unknown[]) => unknown = items => items,
+  evaluate: (script: string) => unknown = script => script.includes("checkVisibility") ? [] : { mode: "native" }) {
   const calls: string[][] = [], pages = new Map<string, string>();
   let serial = 0;
   const settings = { pid: "1234", failAction: false, badReceipt: false, failClose: false, lostPage: false,
@@ -38,12 +46,17 @@ function mockCli(inventory: (items: unknown[]) => unknown = items => items) {
     const session = args[3]!; assert.match(session, /^wb-\d+-[a-f0-9-]+-\d+$/u);
     assert.deepEqual(args.slice(4, 6), ["--window", "background"]);
     const command = args[6];
-    assert.ok(!["bind", "unbind", "focus", "eval", "keys", "network"].includes(command!));
+    assert.ok(!["bind", "unbind", "focus", "keys", "network"].includes(command!));
     if (command === "tab" && args[7] === "new") { const page = `page-${++serial}`; pages.set(session, page); return JSON.stringify({ page, url: null }); }
     if (command === "tab" && args[7] === "list") return JSON.stringify(inventory(pages.has(session) ? [{ page: settings.lostPage ? "foreign-page" : pages.get(session), url: "https://local.invalid/", title: "Owned page", active: false }] : []));
     if (command === "close") { if (settings.failClose) throw new BrowserCliError("BROWSER_TIMEOUT", "test", true); pages.delete(session); return "Closed browser session"; }
     assert.equal(args[7], "--tab"); assert.equal(args[8], pages.get(session));
     if (command === "state") return "url: https://local.invalid/\ntitle: Owned page [55]\n---\n  [12]<input name=Name />\n  |scroll[8]|<button>Save [99]</button>\n  [77] {\"compound\":true}";
+    if (command === "eval") {
+      assert.equal(args[9], "--");
+      assert.equal(args.length, 11);
+      return JSON.stringify(evaluate(args[10]!));
+    }
     if (["click", "type", "fill"].includes(command!)) {
       assert.equal(args[9], "--"); assert.match(args[10]!, /^\d+$/u);
       if (settings.failAction) throw new BrowserCliError("BROWSER_TIMEOUT", "unknown delivery", true);
@@ -55,6 +68,54 @@ function mockCli(inventory: (items: unknown[]) => unknown = items => items) {
   };
   return { execute, calls, pages, settings };
 }
+
+test("a hidden owned tab dispatches one DOM click to the exact actionable ref", async t => {
+  const { policy } = await fixture(t);
+  let clicks = 0;
+  class Button {
+    isConnected = true;
+    disabled = false;
+    listener: ((event: { target: Button }) => void) | undefined;
+    ownerDocument = { elementFromPoint: () => this };
+    matches() { return this.disabled; }
+    closest() { return null; }
+    contains(hit: Button) { return hit === this; }
+    scrollIntoView() {}
+    getBoundingClientRect() { return { x: 0, y: 0, width: 24, height: 24 }; }
+    addEventListener(_type: string, listener: Button["listener"]) { this.listener = listener; }
+    removeEventListener() { this.listener = undefined; }
+    click() { clicks++; this.listener?.({ target: this }); }
+  }
+  const save = new Button();
+  const context = { document: { visibilityState: "hidden" }, HTMLElement: Button,
+    window: { __opencli_ref_identity: { 8: {} }, elements: { 8: save },
+      match: { ok: true, matches_n: 1, match_level: "exact" } } };
+  const cli = mockCli(undefined, script => {
+    if (script.includes("checkVisibility")) return ["12"];
+    const result = runInNewContext(script, context);
+    if (result.mode === "dom") assert.equal(runInNewContext(script, context), result);
+    return result;
+  });
+  const session = new BrowserSession(policy, (config, signal) => createOpenCliBackend(config, signal, cli.execute));
+  await session.run("browser_session", { action: "create" }, signal(), audit);
+  const observation = await session.run("browser_observe", { action: "snapshot" }, signal(), audit);
+  assert.match(String(observation.output), /\|hidden\|<input/u);
+  assert.equal(String(observation.output).match(/\[ref=e\d+\]/gu)?.length, 1);
+  const result = await session.run("browser_act", { action: "click", target: "e1" }, signal(), audit);
+  assert.equal(result.ok, true);
+  assert.deepEqual(JSON.parse(String(result.output)), {
+    clicked: true, match_level: "exact", requires_fresh_snapshot: true, click_method: "dom", effect_verified: false
+  });
+  assert.equal(clicks, 1);
+
+  await session.run("browser_observe", { action: "snapshot" }, signal(), audit);
+  save.disabled = true;
+  const disabled = await session.run("browser_act", { action: "click", target: "e2" }, signal(), audit);
+  assert.equal((disabled.error as { code: string }).code, "BROWSER_CLICK_TARGET_UNAVAILABLE");
+  assert.equal(clicks, 1);
+  assert.ok(!cli.calls.some(args => args[6] === "click"));
+  await session.dispose();
+});
 
 test("browser is opt-in, uses only OpenCLI and reports shared Edge login capabilities", async t => {
   const { policy } = await fixture(t);

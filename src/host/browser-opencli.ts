@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { absolutePath, checkAncestors } from "./host-policy.js";
 import type { BrowserPolicy } from "./browser-policy.js";
@@ -60,6 +61,59 @@ const parse = (text: string): unknown => {
   try { return JSON.parse(text); }
   catch { throw new BrowserCliError("BROWSER_INVALID_RESPONSE", "OpenCLI returned an invalid structured response.", true); }
 };
+
+const hiddenRefsScript = `(() => {
+  const refs = window.__opencli_ref_identity ?? {};
+  const annotated = new Map(Array.from(document.querySelectorAll("[data-opencli-ref]"),
+    element => [element.getAttribute("data-opencli-ref"), element]));
+  return Object.keys(refs).filter(ref => {
+    const element = refs[ref]?.element?.deref() ?? annotated.get(ref);
+    return element instanceof Element && !element.checkVisibility({
+      visibilityProperty: true, opacityProperty: true
+    });
+  });
+})()`;
+
+async function backgroundClickScript(entry: string, ref: string): Promise<string> {
+  const resolver = join(dirname(entry), "browser", "target-resolver.js");
+  let resolveTargetJs: (ref: string) => string;
+  try {
+    ({ resolveTargetJs } = await import(pathToFileURL(resolver).href));
+    if (typeof resolveTargetJs !== "function") throw new TypeError("Missing OpenCLI ref resolver");
+  } catch {
+    throw new BrowserCliError("BROWSER_CLICK_UNSUPPORTED", "The configured OpenCLI installation does not provide a compatible DOM reference resolver.");
+  }
+  const receiptKey = JSON.stringify(`__workbenchClick_${randomUUID()}`);
+  // The script is generated from a snapshot's numeric ref and trusted local
+  // OpenCLI code. Callers cannot supply selectors or JavaScript.
+  return `(() => {
+    if (Object.hasOwn(document, ${receiptKey})) return document[${receiptKey}];
+    if (!Object.hasOwn(window.__opencli_ref_identity ?? {}, ${JSON.stringify(ref)})) return { mode: "unavailable" };
+    if (document.visibilityState === "visible") return { mode: "native" };
+    if (document.visibilityState !== "hidden") return { mode: "unavailable" };
+
+    const match = ${resolveTargetJs(ref)};
+    const element = window.__resolved;
+    if (!match?.ok || match.matches_n !== 1 || !["exact", "stable"].includes(match.match_level) ||
+        !(element instanceof HTMLElement) || !element.isConnected ||
+        element.matches(":disabled") || element.closest('[inert], [aria-disabled="true"]')) return { mode: "unavailable" };
+    element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    const rect = element.getBoundingClientRect();
+    const hit = element.ownerDocument.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    if (!rect.width || !rect.height || !hit || !element.contains(hit)) return { mode: "unavailable" };
+
+    // Older OpenCLI eval implementations can repeat execution on navigation.
+    // Record the attempt before dispatch; a new document has no snapshot refs.
+    const receipt = { mode: "dom", clicked: false, matches_n: 1, match_level: match.match_level };
+    Object.defineProperty(document, ${receiptKey}, { value: receipt });
+    const observe = event => { if (event.target === element) receipt.clicked = true; };
+    element.addEventListener("click", observe, { capture: true });
+    try { HTMLElement.prototype.click.call(element); }
+    finally { element.removeEventListener("click", observe, { capture: true }); }
+    return receipt;
+  })()`;
+}
+
 interface OwnedTab { session: string; page?: string }
 interface ListedTab { page: string; url: string; title: string }
 
@@ -176,10 +230,22 @@ export async function createOpenCliBackend(config: BrowserPolicy, signal: AbortS
       if (name === "browser_snapshot") {
         if (args.target || args.depth !== undefined && args.depth !== 12) throw new BrowserCliError("BROWSER_UNSUPPORTED", "OpenCLI state supports a full bounded snapshot; target scoping and custom depth are not supported.");
         refs.clear(); const output = await command(tab, ["state", ...pageArgs], callSignal);
+        const refPrefix = /^([ \t]*\*?)(?:\[(\d+)\]|\|scroll\[(\d+)\]\|)(?=<[a-z])/gmu;
+        const hidden = new Set<string>();
+        if (refPrefix.test(output)) {
+          refPrefix.lastIndex = 0;
+          const result = parse(await command(tab, ["eval", ...pageArgs, "--", hiddenRefsScript], callSignal));
+          if (!Array.isArray(result) || result.some(ref => typeof ref !== "string" || !/^\d+$/u.test(ref))) {
+            throw new BrowserCliError("BROWSER_INVALID_RESPONSE", "OpenCLI did not return valid visibility information.");
+          }
+          for (const ref of result) hidden.add(ref);
+        }
         // Only DOM node prefixes carry native refs. Bracketed page text and
         // compound metadata must never manufacture an actionable reference.
-        return response(output.replace(/^([ \t]*\*?)(?:\[(\d+)\]|\|scroll\[(\d+)\]\|)(?=<[a-z])/gmu, (_match, indent: string, native: string | undefined, scroll: string | undefined) => {
-          const ref = `e${++refSerial}`; refs.set(ref, (native ?? scroll)!); return `${indent}[ref=${ref}]${scroll ? "|scroll|" : ""}`;
+        return response(output.replace(refPrefix, (_match, indent: string, native: string | undefined, scroll: string | undefined) => {
+          const nativeRef = (native ?? scroll)!;
+          if (hidden.has(nativeRef)) return `${indent}|hidden|`;
+          const ref = `e${++refSerial}`; refs.set(ref, nativeRef); return `${indent}[ref=${ref}]${scroll ? "|scroll|" : ""}`;
         }));
       }
       if (name === "browser_wait_for") {
@@ -192,14 +258,29 @@ export async function createOpenCliBackend(config: BrowserPolicy, signal: AbortS
         if (!native) throw new BrowserCliError("BROWSER_REF_NOT_OBSERVED", "Observe a fresh reference in the selected owned tab.");
         refs.clear();
         const action = name === "browser_click" ? "click" : args.slowly ? "type" : "fill";
-        const value = parse(await command(tab, [action, ...pageArgs, "--", native, ...(action === "click" ? [] : [String(args.text)])], callSignal, true)) as Record<string, unknown>;
+        let value: Record<string, unknown> | null;
+        if (action === "click") {
+          const script = await backgroundClickScript(entry, native);
+          value = parse(await command(tab, ["eval", ...pageArgs, "--", script], callSignal, true)) as Record<string, unknown> | null;
+          if (value?.mode === "unavailable") {
+            throw new BrowserCliError("BROWSER_CLICK_TARGET_UNAVAILABLE", "The page or target no longer supports this click. Take a fresh snapshot before continuing.", true);
+          }
+          if (value?.mode === "native") {
+            value = parse(await command(tab, [action, ...pageArgs, "--", native], callSignal, true)) as Record<string, unknown> | null;
+          } else if (value?.mode !== "dom") {
+            throw new BrowserCliError("BROWSER_ACTION_UNVERIFIED", "OpenCLI did not confirm click delivery. Observe before another mutation.", true);
+          }
+        } else {
+          value = parse(await command(tab, [action, ...pageArgs, "--", native, String(args.text)], callSignal, true)) as Record<string, unknown> | null;
+        }
         const key = action === "click" ? "clicked" : action === "fill" ? "filled" : "typed";
         if (!value || value[key] !== true || value.matches_n !== 1 || !["exact", "stable"].includes(String(value.match_level)) || action === "fill" && value.verified !== true) {
           throw new BrowserCliError("BROWSER_ACTION_UNVERIFIED", "OpenCLI did not verify the exact action target/result. Observe before another mutation.", true);
         }
         try { await inventory(tab, callSignal); }
         catch { throw new BrowserCliError("BROWSER_ACTION_UNVERIFIED", "Action was dispatched but page ownership is now unconfirmed.", true); }
-        return response(JSON.stringify({ [key]: true, match_level: value.match_level, requires_fresh_snapshot: true }));
+        return response(JSON.stringify({ [key]: true, match_level: value.match_level, requires_fresh_snapshot: true,
+          ...(action === "click" ? { click_method: value.mode === "dom" ? "dom" : value.click_method ?? "native", effect_verified: false } : {}) }));
       }
       throw new BrowserCliError("BROWSER_UNSUPPORTED", "The requested browser operation is not allowed.");
     } };
