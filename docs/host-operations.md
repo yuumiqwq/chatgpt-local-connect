@@ -15,7 +15,20 @@ npm ci
 npm run build
 ```
 
-把 [工作区示例](../config/workspaces.example.json) 复制到仓库外，例如 `E:/LocalConnectPrivate/workspaces.json`。把示例项目路径改成实际目录。若要直接读写文件或运行命令，再复制 [权限示例](../config/host-policy.example.json)，放在同一目录并命名为 `workspaces.json.host-policy.json`。将其中的 `enabled` 设为 `true`，然后按需填写 `read_roots`、`write_roots`。运行命令还需配置 `command_roots` 并启用 `commands_enabled`。
+### 初始化本机工作区
+
+首次启动前，在要控制的电脑上创建 `workspaces.json`，例如放在仓库外的 `E:/LocalConnectPrivate/`。先验证连接或只用浏览器时，文件内容写 `[]` 即可。想一连上就能按名称选项目，可按 [工作区示例](../config/workspaces.example.json) 登记常用目录。以下是 Windows 的写法，目录请替换成自己电脑上的实际路径。
+
+```json
+[
+  { "id": "course-notes", "root": "E:\\Notes\\Courses" },
+  { "kind": "project_root", "root": "E:\\Projects" }
+]
+```
+
+带 `id` 的条目会直接出现在插件的 `list_workspaces` 结果里，可以登记资料文件夹或代码目录。`project_root` 则指定允许后续登记项目的父目录。连接后，可以让 ChatGPT 用 `bind_project` 将该范围内的现有文件夹登记为工作区。Local Connect 会自动保存这类登记，重启后仍可查到。
+
+工作区登记用于选定项目目录。若要直接读写里面的文件或运行命令，再复制 [权限示例](../config/host-policy.example.json)，放在同一目录并命名为 `workspaces.json.host-policy.json`。将其中的 `enabled` 设为 `true`，然后按需填写 `read_roots`、`write_roots`。运行命令还需配置 `command_roots` 并启用 `commands_enabled`。
 
 ## 2. 创建并启动隧道
 
