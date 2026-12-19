@@ -185,7 +185,7 @@ test("production STDIO registration matrix agrees with policy, schema contract a
       phone: phoneAll.length, desktop_max: desktopAll.length, browser: browserAll.length, all: names.length };
     assert.ok(audit.includes(`<!-- api-counts: ${JSON.stringify(counts)} -->`));
     assert.match(await readFile("docs/tools.md", "utf8"), new RegExp(`There are ${counts.host} base tools.*${counts.exports} when.*${counts.disabled} without`));
-    assert.match(await readFile("docs/host-operations.md", "utf8"), new RegExp(`exposes ${counts.disabled} tools instead of ${counts.host}`));
+    assert.match(await readFile("docs/host-operations.en.md", "utf8"), new RegExp(`exposes ${counts.disabled} tools instead of ${counts.host}`));
   }
 });
 

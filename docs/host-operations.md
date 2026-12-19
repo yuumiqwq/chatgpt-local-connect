@@ -2,25 +2,19 @@
 
 [English reference](host-operations.en.md)
 
-这份说明适用于 Windows。请在**将要被控制的电脑**上操作。接通后，ChatGPT 会从插件通过 OpenAI 隧道调用这台电脑。安装时只需要准备本机文件、创建隧道和添加插件。
+这份说明适用于 Windows x64。请在**将要被控制的电脑**上操作。接通后，ChatGPT 会通过 OpenAI 隧道调用这台电脑。
 
-## 1. 下载本机文件
+## 1. 下载并解压 Local Connect
 
-1. 如果电脑没有 Node.js，打开 [Node.js 下载页](https://nodejs.org/en/download)，选 Windows 安装包并完成安装。版本需为 22.13 或更新版本。装好后，新开一个 PowerShell 窗口才能读到更新后的路径。
-2. 下载 [Local Connect 源码 ZIP](https://github.com/yuumiqwq/chatgpt-local-connect/archive/refs/heads/main.zip)，右键「全部解压」。有 D 盘或 E 盘时可放在那里，例如 `E:\LocalConnect`。打开解压目录，确认里面能看到 `package.json` 和 `scripts`。记下这个目录。
-3. 打开 [OpenAI 隧道客户端下载页](https://github.com/openai/tunnel-client/releases/latest)。在下载列表里找文件名以 `tunnel-client-v` 开头的 ZIP。常见 Windows 电脑选结尾为 `windows-amd64.zip` 的文件，Windows ARM 电脑选 `windows-arm64.zip`。解压后找到 `tunnel-client.exe`，右键「复制文件地址」，后面会用到。
+打开 [Local Connect 发布页](https://github.com/yuumiqwq/chatgpt-local-connect/releases/latest)，在 **Assets** 中下载文件名以 `windows-x64.zip` 结尾的安装包。右键 ZIP，选择「全部解压」。有 D 盘或 E 盘时，可把文件解压到那里。打开解压后的文件夹，确认能看到 `Start-Local-Connect.cmd`。安装包内已带运行所需的 Node.js 和 OpenAI 隧道客户端。
 
 ## 2. 创建隧道并启动本机服务
 
 1. 登录 [OpenAI Platform 的 Tunnels 页面](https://platform.openai.com/settings/organization/tunnels)，创建隧道，复制以 `tunnel_` 开头的 ID。确认它关联到了添加插件时要用的 ChatGPT 工作区。
-2. 打开 [Platform API Keys](https://platform.openai.com/settings/organization/api-keys)，创建可以使用该隧道的运行密钥。先留在本机，后面会在 PowerShell 的隐藏输入提示中使用。若看不到创建按钮或找不到隧道，请让对应组织或工作区的管理员检查权限。
-3. 在资源管理器打开第一步解压的 Local Connect 目录。点地址栏，输入 `powershell` 并按回车。将下面这一行粘贴到 PowerShell，再按回车。
+2. 打开 [Platform API Keys](https://platform.openai.com/settings/organization/api-keys)，创建可以使用该隧道的运行密钥。先留在本机，后面会在窗口的隐藏输入提示中使用。若看不到创建按钮或找不到隧道，请让对应组织或工作区的管理员检查权限。
+3. 双击 `Start-Local-Connect.cmd`。窗口提示 **Tunnel ID** 时，粘贴第一步复制的 ID 并按回车。等待脚本准备本机环境。
 
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\connect-windows.ps1
-```
-
-脚本会先问 `tunnel-client.exe` 的路径和 `tunnel_` ID。等待本机准备完成，看到 `Tunnel runtime API key` 后粘贴刚创建的密钥并按回车。密钥输入时看不到字符是正常的。看到 **Keep this window open while using the ChatGPT plugin** 后，保持窗口开启，再继续下一步。
+看到 **Tunnel runtime API key** 时，粘贴运行密钥并按回车。输入时看不到字符是正常的。看到 **Keep this window open while using the ChatGPT plugin** 后，保持窗口开启，再继续下一步。
 
 ## 3. 在 ChatGPT 添加插件
 
@@ -34,4 +28,4 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\connect-window
 
 3. ChatGPT 发现本机工具后，就可以在聊天或工作会话的工具菜单中启用这个插件。若添加页面无法发现工具，先回到 PowerShell 确认本机服务仍在运行，再确认 ChatGPT 当前工作区与隧道关联的工作区一致。
 
-下次使用时，从同一个目录重新运行连接脚本。脚本会沿用保存在相邻 `LocalConnectData` 目录中的路径和隧道配置，并再次提示输入运行密钥。使用其他系统的本机接入配置见 [部署参考](host-operations.en.md)，隧道和插件界面的详细说明见 [OpenAI 连接文档](https://developers.openai.com/plugins/deploy/connect-chatgpt)。
+下次使用时，在同一个文件夹里再次双击 `Start-Local-Connect.cmd`。脚本会沿用保存在相邻 `LocalConnectData` 目录中的隧道配置，并提示输入运行密钥。其他系统和从源码启动的步骤见 [部署参考](host-operations.en.md)，隧道和插件界面的详细说明见 [OpenAI 连接文档](https://developers.openai.com/plugins/deploy/connect-chatgpt)。

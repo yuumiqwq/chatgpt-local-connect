@@ -22,6 +22,10 @@
 
 ## 其他安装与排查资料
 
+Windows x64 发布 ZIP 由 `scripts/build-windows-release.ps1` 从受 Git 管理的源文件构建。包内的 `release-manifest.json` 记录源码树、Node.js 和隧道客户端的版本及下载摘要。运行连接脚本时，包内启动器优先使用自带的两个运行时。
+
+从 Windows 源码启动时，先准备 [Node.js](https://nodejs.org/en/download) 22.13 或更新版本和 [OpenAI 隧道客户端](https://github.com/openai/tunnel-client/releases/latest)。在源码目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\connect-windows.ps1`，按提示输入客户端路径及隧道信息。
+
 在 Windows 上用 `-DataDirectory` 可以显式指定资料目录，`-TunnelClient` 和 `-TunnelId` 可以省去重复输入。运行密钥从当前进程环境或隐藏输入读取。根据 [英文部署参考](host-operations.en.md) 可为其他系统配置同一个 MCP 启动入口。
 
 浏览器完整字段和故障排查见 [OpenCLI 浏览器配置](browser.md)。桌面策略、API 与二进制校验规则见 [桌面配置](desktop.md)。另行设置项目目录、直接命令、文档解析环境或不同智能体账户时，查阅 [主机权限和执行器配置](host-operations.en.md#host-policy)。需要维护已部署服务时，使用 [Windows 部署](windows-git-deployment.md) 或 [macOS 部署](macos-git-deployment.md) 的相应流程。
