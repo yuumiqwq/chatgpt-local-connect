@@ -77,18 +77,23 @@ export async function prepareLocalEnvironment({ repository, directory, npmCli, r
   mkdirSync(state, { recursive: true });
   const report = {};
   const policy = {};
-  let globalModules;
-  try { globalModules = run(process.execPath, [npmCli, 'root', '-g']).trim(); } catch { /* Local prefixes are available. */ }
+  const globalModules = [];
+  try { globalModules.push(run(process.execPath, [npmCli, 'root', '-g']).trim()); } catch { /* Local prefixes are available. */ }
+  // Portable Node can report its own runtime directory as the npm prefix.
+  // An existing per-user Windows npm installation still has usable shims.
+  if (process.env.APPDATA) globalModules.push(join(process.env.APPDATA, 'npm', 'node_modules'));
   const npmPackage = (name, tool, ...files) => {
-    if (globalModules && existsSync(join(globalModules, name, ...files))) {
-      return { entry: join(globalModules, name, ...files), bin: dirname(globalModules) };
+    for (const modules of globalModules) {
+      if (modules && existsSync(join(modules, name, ...files))) {
+        return { entry: join(modules, name, ...files), bin: dirname(modules) };
+      }
     }
     const prefix = join(tools, tool);
     const entry = nodeModulePath(prefix, name, ...files);
     if (!existsSync(entry)) {
       mkdirSync(prefix, { recursive: true });
       run(process.execPath, [npmCli, 'install', '--prefix', prefix, '--cache', cache, '--registry',
-        'https://registry.npmjs.org', '--no-audit', '--no-fund', name], { timeout: 240_000 });
+        'https://registry.npmjs.org', '--no-audit', '--no-fund', name + '@latest'], { timeout: 240_000 });
     }
     if (!existsSync(entry)) throw new Error('找不到已安装的入口。');
     return { entry, bin: join(prefix, 'node_modules', '.bin') };
