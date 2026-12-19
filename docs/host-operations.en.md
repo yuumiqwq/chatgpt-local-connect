@@ -1,5 +1,7 @@
 # Deployment and host operations
 
+[中文连接说明](host-operations.md) · [本机环境配置手册](environment-setup.md)
+
 Run the built STDIO entry point with one workspace configuration path. The MCP client or tunnel runner owns the process lifetime; Bridge has no bundled HTTP listener, login UI or service installer. Keep the configuration directory writable by that account and outside the source checkout.
 
 ## Files and startup
