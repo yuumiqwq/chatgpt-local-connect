@@ -174,7 +174,7 @@ flowchart TD
 
 数据边界：原生 Codex 历史由 Codex 管理，Bridge 保存映射、摘要及结果；export 是有界、过期的内存副本，不是持久 artifact store；手机观察和请求回执存私有 state_dir，桌面 refmap 在单独 state_directory。文件内容、UI 文本和历史预览都作为数据返回，不提升为执行指令。STDIO 不提供多用户隔离，认证在隧道/网关，不能将“readOnlyHint”视为授权。
 
-控制边界：WorkService 保存 live executor / process supervisor handles，磁盘状态用于恢复观察而非自动重新运行；同步 host 命令与异步 process 共用 validateHostCommand，但终止和输出处理按不同生命周期保留。PhoneStore 的 operation.lock 持续覆盖 generic host process 整个执行，避免中途取得 phone lease 与维护命令并发；长进程也会阻塞其他手机操作，属于已知可用性代价。DesktopCli 的 busy 仅限本实例，namespace 隔离引用并不形成跨实例桌面控制租约。
+控制边界：WorkService 保存 live executor / process supervisor handles，磁盘状态用于恢复观察而非自动重新运行；同步 host 命令与异步 process 共用 validateHostCommand，但终止和输出处理按不同生命周期保留。PhoneStore 允许普通命令与后台进程并行执行。它们在 operation.lock/commands 下分别登记，全部退出后释放设备锁，执行期间仍与手机操作和部署互斥。DesktopCli 的 busy 仅限本实例，namespace 隔离引用并不形成跨实例桌面控制租约。
 
 ## 问题、优先级与兼容决策
 

@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PhoneStore, token } from './store.js';
@@ -22,7 +22,16 @@ export async function administerPhone(store: PhoneStore, action: string, allServ
   let owner: string | undefined;
   try { owner = await readFile(join(store.dir, 'operation.lock', 'pid'), 'utf8'); }
   catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
-  if (owner !== undefined) {
+  const owners = new Set<string>();
+  if (owner !== undefined) owners.add(owner);
+  try {
+    for (const member of await readdir(join(store.dir, 'operation.lock', 'commands'))) {
+      const match = /^(\d+)-[a-f0-9]{64}$/.exec(member);
+      if (!match) throw new Error('Invalid command lock owner; inspect offline.');
+      owners.add(match[1]!);
+    }
+  } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+  for (const owner of owners) {
     if (!/^\d+$/.test(owner)) throw new Error('Invalid lock owner; inspect offline.');
     try { process.kill(Number(owner), 0); throw new Error('Lock owner is alive (or PID reused); no takeover.'); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e; }

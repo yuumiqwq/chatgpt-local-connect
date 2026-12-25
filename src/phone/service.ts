@@ -200,7 +200,7 @@ export class PhoneService {
     if (await this.store.paused() || (lease && lease.expires > this.now() && lease.epoch === await this.epoch())) throw new HostError('PHONE_MAINTENANCE_COMMAND_BLOCKED', 'Generic host commands are maintenance authority and are blocked while phone control is leased or paused.');
   }
   async maintenanceCommand<T>(operation: () => Promise<T>): Promise<T> {
-    return this.store.lock(async () => { await this.assertHostCommandAllowed(); return operation(); });
+    return this.store.command(async () => { await this.assertHostCommandAllowed(); return operation(); });
   }
   private async resolveContext(parsed: DisplayContext): Promise<PhoneContext> {
     const { focus, ...context } = parsed;

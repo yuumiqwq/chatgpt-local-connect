@@ -649,6 +649,58 @@ test('all typed input paths, coordinates, key whitelist and app cache are bounde
   assert.equal(f.adb.calls.filter(c => c.includes('query-activities')).length, 2);
 });
 
+test('host commands overlap across services and exclude phone control until the last exit', async t => {
+  const f = await fixture(t);
+  const other = new PhoneService(f.config, f.adb);
+  let entered!: () => void, finish!: () => void;
+  const ready = new Promise<void>(resolve => { entered = resolve; });
+  const release = new Promise<void>(resolve => { finish = resolve; });
+  const first = f.phone.maintenanceCommand(async () => { entered(); await release; });
+  await ready;
+  try {
+    assert.equal(await other.maintenanceCommand(async () => 'short'), 'short');
+    await assert.rejects(other.maintenanceCommand(async () => { throw new Error('failed job'); }), /failed job/);
+    assert.equal(data(await other.call('phone_acquire_control', {})).error, 'PHONE_BUSY_OR_ABANDONED_LOCK');
+    await administerPhone(f.phone.store, 'pause');
+    await assert.rejects(administerPhone(f.phone.store, 'recover-lock', true), /alive/);
+    await assert.rejects(other.maintenanceCommand(async () => 0), /blocked/);
+  } finally { finish(); await first; }
+  await administerPhone(f.phone.store, 'resume');
+  await f.acquire();
+});
+
+test('host commands join an independent process and keep phone access exclusive after its exit', async t => {
+  const f = await fixture(t);
+  const url = new URL('../../src/phone/store.js', import.meta.url).href;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `
+    import { PhoneStore } from ${JSON.stringify(url)};
+    await new PhoneStore(process.argv[1]).command(async () => {
+      console.log('ready');
+      for await (const chunk of process.stdin) break;
+    });`, f.dir], { stdio: 'pipe', windowsHide: true });
+  t.after(() => { child.kill(); });
+  const exit = once(child, 'exit');
+  await Promise.race([once(child.stdout, 'data'), exit.then(() => { throw new Error('child exited before ready'); })]);
+  await f.phone.maintenanceCommand(async () => {
+    child.stdin.end();
+    assert.equal((await exit)[0], 0);
+    assert.equal(data(await f.phone.call('phone_acquire_control', {})).error, 'PHONE_BUSY_OR_ABANDONED_LOCK');
+  });
+  assert.equal((await readdir(f.dir)).includes('operation.lock'), false);
+  await f.acquire();
+});
+
+test('concurrent command batches release their members even when starts and exits race', async t => {
+  const f = await fixture(t);
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    for (let i = 0; i < 15; i++) await f.phone.maintenanceCommand(async () => {
+      assert.equal((await readdir(f.dir)).includes('operation.lock'), true);
+    });
+  }));
+  assert.equal((await readdir(f.dir)).includes('operation.lock'), false);
+  await f.acquire();
+});
+
 test('maintenance command holds device mutex; lease rejects wrappers and pause blocks command execution', async t => {
   const f = await fixture(t);
   let release!: () => void, entered!: () => void;

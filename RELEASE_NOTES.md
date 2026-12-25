@@ -1,5 +1,9 @@
 # Release notes
 
+## 1.7.0-local.25 — concurrent host commands on phone-enabled bridges
+
+Short host commands and background processes can run together across sessions. Phone operations and deployment still wait for exclusive access. Offline lock recovery checks every recorded command owner.
+
 ## 1.7.0-local.24 — OpenCLI-only browser backend
 
 Replace the separate Playwright MCP backend and dependency with direct OpenCLI CLI calls using the configured connected Edge login. Preserve five browser tools and both name profiles; use unique background sessions, explicit original page identities, logical tab selection, bounded subprocesses and verified action receipts. Unsupported snapshot scoping/custom depth and hidden-text waits return explicit errors. Policy remains opt-in and existing services are not restarted. Validation uses mock CLI sessions and real Node subprocesses; signed-in GUI acceptance remains a deployment check. File exports are unchanged.
