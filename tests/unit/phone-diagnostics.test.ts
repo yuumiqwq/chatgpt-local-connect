@@ -24,6 +24,16 @@ test('diagnostics rotate bounded files and serialize concurrent writers without 
   }
 });
 
+test('concurrent connections persist a burst of diagnostics in one directory', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'phone-diagnostics-burst-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const results = await Promise.all(Array.from({ length: 16 }, () =>
+    new PhoneDiagnostics(dir).record('phone_status', undefined, Date.now(), 1, { content: [] })));
+  assert.ok(results.every(item => item.recorded));
+  const lines = (await readFile(join(dir, 'diagnostics', 'calls.jsonl'), 'utf8')).trim().split('\n');
+  assert.deepEqual(lines.map(line => JSON.parse(line).trace_id).sort(), results.map(item => item.trace_id).sort());
+});
+
 test('compact observations preserve interaction information and errors while removing verbose detail', () => {
   const response = { isError: true, content: [{ type: 'text' as const, text: JSON.stringify({ frame_id: 'frame', coordinate_space: 'original_physical_pixels',
     consistency: 'long explanation', ui: { xml: '<xml/>', elements: [{ element_id: 'target' }] },

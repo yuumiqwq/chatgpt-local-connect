@@ -120,7 +120,7 @@ node dist/src/phone/admin.js E:\LocalWorkbenchPrivate\workspaces.json.phone.json
 node dist/src/phone/admin.js E:\LocalWorkbenchPrivate\workspaces.json.phone.json recover-lock --all-servers-stopped
 ```
 
-普通主机命令可以并行，每条命令在 `operation.lock/commands/` 中单独登记，最后一条结束时释放设备锁。恢复命令检查独占锁或所有并发命令的 PID，进程存活、权限不足或 PID 被重用时均拒绝接管。mkdir 后、PID 写入前崩溃造成的无 PID 锁，仅在管理员明确确认所有相关 stdio 已停止时移除。锁不会因为时间过长而自动失效，从而避免 Windows 睡眠、暂停或慢磁盘产生两个写入者。恢复后保持暂停，保留全部 request 收据；核对 pending 操作的设备结果后再 resume。不要删除状态目录来“修复”操作，否则会丢失防重放记录。
+普通主机命令可以并行，每条命令在 `operation.lock/commands/` 中单独登记，最后一条结束时释放设备锁。登记和退出时短暂持有 `command-membership.lock`。恢复命令检查登记锁、独占锁和所有并发命令的 PID，进程存活、权限不足或 PID 被重用时均拒绝接管。mkdir 后、PID 写入前崩溃造成的无 PID 锁，仅在管理员明确确认所有相关 stdio 已停止时移除。锁不会因为时间过长而自动失效，从而避免 Windows 睡眠、暂停或慢磁盘产生两个写入者。恢复后保持暂停，保留全部 request 收据；核对 pending 操作的设备结果后再 resume。不要删除状态目录来“修复”操作，否则会丢失防重放记录。
 
 配置经过现场验证的 `scrcpy_path` 后，`physical_off` 使用短期控制连接关闭物理面板，并核对 SurfaceFlinger 状态；原投屏与 Phone-Host 继续运行。`dark_on_wake` 在自动唤醒后恢复暗屏，已经由用户点亮的屏幕保持原状态。USB 断开或授权失效时按现场状态恢复连接，恢复工具保留原 ADB 服务与授权密钥。
 

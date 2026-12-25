@@ -1,10 +1,19 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, rmdir, writeFile, open, stat } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, rmdir, unlink, writeFile, open, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 
 export const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 export const token = () => randomBytes(32).toString('hex');
+// Queue local writers before contending for a file lock across processes.
+const pending = new Map<string, Promise<unknown>>();
+export async function serialize<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const previous = pending.get(key) ?? Promise.resolve();
+  const current = previous.then(() => work(), () => work());
+  pending.set(key, current);
+  try { return await current; }
+  finally { if (pending.get(key) === current) pending.delete(key); }
+}
 export class PhoneStore {
   constructor(readonly dir: string) {}
   async read<T>(name: string): Promise<T | undefined> {
@@ -18,44 +27,51 @@ export class PhoneStore {
     await rename(temp, target);
   }
   async paused() { try { await stat(join(this.dir, 'PAUSED')); return true; } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false; throw e; } }
-  // Only a host command creates the commands subdirectory. A non-recursive
-  // mkdir joins that group atomically or fails if the last member just left.
-  // Phone clients, previous versions and the deployer still require exclusive
-  // ownership of the outer operation.lock for their entire operation.
-  private async joinCommands(group: string, member: string) {
-    const path = join(this.dir, 'operation.lock');
-    for (let attempt = 0; attempt < 10; attempt++) {
-      try {
-        await mkdir(path);
-        await mkdir(group);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  // Hold the cross-process gate only while editing group membership. Phone
+  // clients and the deployer still take operation.lock exclusively as before.
+  private async updateCommands(change: () => Promise<void>) {
+    const gate = join(this.dir, 'command-membership.lock');
+    await serialize(gate, async () => {
+      const deadline = Date.now() + 3000;
+      for (;;) {
+        try { await writeFile(gate, String(process.pid), { flag: 'wx', mode: 0o600 }); break; }
+        catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code !== 'EEXIST' && !(process.platform === 'win32' && code === 'EPERM')) throw error;
+          if (Date.now() >= deadline) throw new Error('PHONE_BUSY_OR_ABANDONED_LOCK');
+          await delay(5 + Math.random() * 10);
+        }
       }
-      try { await mkdir(member); return; }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        // A phone owner or a group in transition. Bound the wait for publication.
-        if (attempt < 9) await delay(5);
-      }
-    }
-    throw new Error('PHONE_BUSY_OR_ABANDONED_LOCK');
+      try { await change(); }
+      finally { await unlink(gate); }
+    });
   }
   async command<T>(work: () => Promise<T>): Promise<T> {
     const path = join(this.dir, 'operation.lock');
     const group = join(path, 'commands');
     const member = join(group, `${process.pid}-${token()}`);
-    await this.joinCommands(group, member);
+    await this.updateCommands(async () => {
+      try { await mkdir(path); await mkdir(group); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
+      // Only an existing command group can be joined. Never create a group
+      // under a phone operation, a deployment, or an abandoned exclusive lock.
+      try { await mkdir(member); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('PHONE_BUSY_OR_ABANDONED_LOCK');
+        throw error;
+      }
+    });
     try { return await work(); }
     finally {
-      await rmdir(member);
-      // rmdir is the atomic last-member check. Never recursively remove peers.
-      let last = false;
-      try { await rmdir(group); last = true; }
-      catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== 'ENOTEMPTY' && code !== 'EEXIST' && code !== 'ENOENT') throw error;
-      }
-      if (last) await rmdir(path);
+      await this.updateCommands(async () => {
+        await rmdir(member);
+        if ((await readdir(group)).length === 0) {
+          await rmdir(group);
+          await rmdir(path);
+        }
+      });
     }
   }
   async lock<T>(work: () => Promise<T>): Promise<T> {

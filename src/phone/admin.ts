@@ -24,6 +24,11 @@ export async function administerPhone(store: PhoneStore, action: string, allServ
   catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
   const owners = new Set<string>();
   if (owner !== undefined) owners.add(owner);
+  const gate = join(store.dir, 'command-membership.lock');
+  try {
+    const pid = await readFile(gate, 'utf8');
+    if (pid) owners.add(pid);
+  } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
   try {
     for (const member of await readdir(join(store.dir, 'operation.lock', 'commands'))) {
       const match = /^(\d+)-[a-f0-9]{64}$/.exec(member);
@@ -37,6 +42,7 @@ export async function administerPhone(store: PhoneStore, action: string, allServ
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e; }
   }
   await rm(join(store.dir, 'operation.lock'), { force: true, recursive: true });
+  await rm(gate, { force: true });
   await store.save('epoch.json', token());
   return { lock_recovered: true, paused: true, journal_preserved: true };
 }

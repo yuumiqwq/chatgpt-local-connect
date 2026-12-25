@@ -2,7 +2,7 @@ import { appendFile, mkdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { PhoneStore, token } from './store.js';
+import { PhoneStore, serialize, token } from './store.js';
 
 type ObjectValue = Record<string, any>;
 const object = (value: unknown): ObjectValue => value && typeof value === 'object' && !Array.isArray(value) ? value as ObjectValue : {};
@@ -74,7 +74,7 @@ export class PhoneDiagnostics {
       const line = JSON.stringify(entry) + '\n';
       for (let attempt = 0; ; attempt++) {
         try {
-          await this.store.lock(async () => {
+          await serialize(this.store.dir, () => this.store.lock(async () => {
             const path = join(this.store.dir, 'calls.jsonl');
             const size = await stat(path).then(value => value.size, error => { if (error.code === 'ENOENT') return 0; throw error; });
             if (size && size + Buffer.byteLength(line) > this.maxBytes) {
@@ -82,7 +82,7 @@ export class PhoneDiagnostics {
               await rename(path, join(this.store.dir, 'calls.previous.jsonl'));
             }
             await appendFile(path, line, { encoding: 'utf8', mode: 0o600 });
-          });
+          }));
           recorded = true; break;
         } catch (error) {
           if (!(error instanceof Error) || error.message !== 'PHONE_BUSY_OR_ABANDONED_LOCK' || attempt >= 4) throw error;
