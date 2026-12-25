@@ -319,8 +319,8 @@ test("direct child exit never falls back to signalling its stale PID", async () 
   try {
     const executor = timedExecutor(fakeStarter({ hold: true, pid: 424242 }, invocations), "darwin");
     const pending = executor.execute({ taskId: TASK_ID, instruction: "inspect" });
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    invocations[0]?.exit(0);
+    assert.ok(invocations[0]);
+    invocations[0].exit(0);
 
     assert.equal((await settlesWithin(pending)).kind, "completed");
     assert.deepEqual(invocations[0]?.signals, []);
@@ -654,8 +654,8 @@ test("interrupt escalates to SIGKILL and settles when DSH never closes", async (
   const executor = timedExecutor(fakeStarter({ hold: true }, invocations));
   const pending = executor.execute({ taskId: TASK_ID, instruction: "inspect" });
 
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  invocations[0]?.write("partial answer");
+  assert.ok(invocations[0]);
+  invocations[0].write("partial answer");
   await executor.interrupt();
 
   assert.deepEqual(await settlesWithin(pending), { kind: "interrupted", output: "partial answer" });
@@ -707,7 +707,6 @@ test("a failed TERM request still settles as interrupted after the bounded KILL 
   const executor = timedExecutor(fakeStarter({ hold: true }, invocations));
   const pending = executor.execute({ taskId: TASK_ID, instruction: "inspect" });
 
-  await new Promise<void>((resolve) => setImmediate(resolve));
   const invocation = invocations[0];
   assert.ok(invocation);
   invocation.killResult = false;
