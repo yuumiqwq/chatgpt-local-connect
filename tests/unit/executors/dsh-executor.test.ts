@@ -555,7 +555,9 @@ test("keeps draining and waits for the natural close after the output cap is exc
 
 test("interrupt retains bounded head, marker, and true tail after stdout truncation", async () => {
   const invocations: Invocation[] = [];
-  const executor = timedExecutor(fakeStarter({ hold: true }, invocations));
+  // This case checks explicit interruption after 1 MiB of output. A 30 ms
+  // deadline can win the race on a busy host before the interrupt is issued.
+  const executor = new DshExecutor(TRUSTED_CWD, fakeStarter({ hold: true }, invocations), {});
   const headSentinel = "INTERRUPTED-HEAD-SENTINEL";
   const tailSentinel = "INTERRUPTED-TAIL-SENTINEL";
   const stdout = Buffer.concat([
